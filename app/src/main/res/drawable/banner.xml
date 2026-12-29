@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TV banner placeholder (320x180). Replace with the approved 3bot brand asset before release. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:angle="45"
+        android:startColor="#060733"
+        android:centerColor="#0549B6"
+        android:endColor="#4011AC" />
+</shape>
