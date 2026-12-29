@@ -64,5 +64,5 @@
 - Media3 / ExoPlayer 1.4.1 ‏(+ HLS).
 - OkHttp 4.12 + kotlinx.serialization (مع مُسلسِلات مرنة لأن لوحات Xtream غير متّسقة الأنواع).
 - Room 2.6.1 للمفضلة والسجل، DataStore للحفظ المشفّر.
-- Gradle 8.7 + AGP 8.5.2 + Kotlin 2.0.20 — compileSdk/targetSdk 34، minSdk 23.
+- Gradle 8.7 + AGP 8.6.1 + Kotlin 2.0.20 — compileSdk 35 / targetSdk 34، minSdk 23.
 - applicationId: ‏`dev.bot3.player` — الإصدار الحالي 0.1.0 (تأسيس).
