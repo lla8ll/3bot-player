@@ -39,3 +39,18 @@ jobs:
         with:
           name: 3bot-player-debug
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Prepare release APK
+        if: github.event_name == 'workflow_dispatch'
+        run: cp app/build/outputs/apk/debug/app-debug.apk 3bot-player-v0.1.0.apk
+
+      - name: Publish release v0.1.0
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: 3bot player v0.1.0 — أول نسخة تجريبية
+          body: |
+            أول نسخة تجريبية (debug) من مشغّل 3bot player لشاشة Android TV.
+            ثبّتها عبر Downloader من رابط ملف APK أدناه، ثم أدخل بيانات اشتراك Xtream Codes بنفسك داخل التطبيق.
+          files: 3bot-player-v0.1.0.apk
