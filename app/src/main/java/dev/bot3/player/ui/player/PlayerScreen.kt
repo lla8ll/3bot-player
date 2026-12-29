@@ -35,6 +35,7 @@ import dev.bot3.player.data.xtream.ContentType
 import dev.bot3.player.data.xtream.XtreamUrls
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Full-screen playback with the remote. Progress is written to the local
