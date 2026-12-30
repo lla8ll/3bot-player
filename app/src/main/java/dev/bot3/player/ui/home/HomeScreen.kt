@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -43,6 +44,7 @@ import dev.bot3.player.ui.components.PreviewPanel
 import dev.bot3.player.ui.theme.Bot3Colors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -73,9 +75,19 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var allItems: List<BrowseItem> = emptyList()
+    private var loadInFlight = false
+    private var loadedOnce = false
 
     init {
         load(ContentType.LIVE)
+        // Cold-start race (the v0.1.0 bug): Home is composed and starts
+        // loading before the saved session finishes restoring, which latched
+        // a permanent "no active session" error. When credentials land,
+        // reload if the first attempt could not complete.
+        viewModelScope.launch {
+            sessionRepository.credentials.first { it != null }
+            if (!loadedOnce && !loadInFlight) load(_state.value.type)
+        }
     }
 
     fun selectType(type: ContentType) {
@@ -84,6 +96,7 @@ class HomeViewModel(
     }
 
     private fun load(type: ContentType) {
+        loadInFlight = true
         _state.value = HomeUiState(type = type, loading = true)
         viewModelScope.launch {
             runCatching {
@@ -91,6 +104,8 @@ class HomeViewModel(
                 val items = sessionRepository.allItems(type)
                 categories to items
             }.onSuccess { (categories, items) ->
+                loadInFlight = false
+                loadedOnce = true
                 allItems = items
                 _state.value = HomeUiState(
                     type = type,
@@ -100,13 +115,29 @@ class HomeViewModel(
                     preview = items.firstOrNull()?.toTarget()
                 )
             }.onFailure { e ->
-                _state.value = HomeUiState(
-                    type = type,
-                    loading = false,
-                    error = "تعذّر تحميل المحتوى: ${e.message ?: "خطأ غير معروف"}"
-                )
+                loadInFlight = false
+                if (sessionRepository.currentCredentials() == null) {
+                    // The session restore is still in flight: stay in the
+                    // loading state instead of latching an error — the init
+                    // collector reloads as soon as credentials arrive.
+                    _state.value = HomeUiState(type = type, loading = true)
+                } else {
+                    _state.value = HomeUiState(
+                        type = type,
+                        loading = false,
+                        error = if (e.message?.contains("No active Xtream session") == true) {
+                            "انتهت الجلسة — سجّل الدخول من جديد"
+                        } else {
+                            "تعذّر تحميل المحتوى: ${e.message ?: "خطأ غير معروف"}"
+                        }
+                    )
+                }
             }
         }
+    }
+
+    fun retry() {
+        if (!loadInFlight) load(_state.value.type)
     }
 
     fun selectCategory(categoryId: String?) {
@@ -199,7 +230,10 @@ fun HomeScreen(
 
         when {
             state.loading -> CenteredMessage("جارٍ تحميل المحتوى من سيرفر اشتراكك…")
-            state.error != null -> CenteredMessage(state.error!!)
+            state.error != null -> ErrorWithRetry(
+                text = state.error!!,
+                onRetry = { viewModel.retry() }
+            )
             else -> {
                 Row(
                     modifier = Modifier.fillMaxSize(),
@@ -289,5 +323,38 @@ fun CenteredMessage(text: String) {
             style = MaterialTheme.typography.titleLarge,
             color = Bot3Colors.TextSecondary
         )
+    }
+}
+
+@Composable
+private fun ErrorWithRetry(text: String, onRetry: () -> Unit) {
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(text) { runCatching { retryFocus.requestFocus() } }
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleLarge,
+                color = Bot3Colors.TextSecondary
+            )
+            Spacer(Modifier.height(18.dp))
+            Surface(
+                onClick = onRetry,
+                modifier = Modifier.focusRequester(retryFocus),
+                shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(22.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Bot3Colors.Blue,
+                    focusedContainerColor = Bot3Colors.Cyan,
+                    contentColor = Color.White,
+                    focusedContentColor = Bot3Colors.Navy
+                )
+            ) {
+                Text(
+                    text = "إعادة المحاولة",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)
+                )
+            }
+        }
     }
 }

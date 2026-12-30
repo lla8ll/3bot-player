@@ -24,8 +24,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -36,6 +40,8 @@ import dev.bot3.player.data.xtream.XtreamUrls
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 /**
  * Full-screen playback with the remote. Progress is written to the local
@@ -54,9 +60,33 @@ fun PlayerScreen(
     val focusRequester = remember { FocusRequester() }
 
     val player = remember {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
-        }
+        // v0.1.1 playback hardening for the owner's Xiaomi (Amlogic) TV box:
+        // - OkHttp data source: follows the panel's redirects when fetching
+        //   media files (the default data source dropped them, which showed
+        //   up as a bare "Source error" on series episodes) and sends the
+        //   app's user agent.
+        // - Decoder fallback: if the hardware decoder cannot render a
+        //   stream, ExoPlayer retries with another decoder instead of
+        //   playing audio over a solid blue picture (live + movies in v0.1.0).
+        val httpClient = OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                chain.proceed(
+                    chain.request().newBuilder()
+                        .header("User-Agent", "3botPlayer/0.1 (Android TV)")
+                        .build()
+                )
+            }
+            .build()
+        val mediaSourceFactory = DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(OkHttpDataSource.Factory(httpClient))
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+        ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+            .apply { playWhenReady = true }
     }
 
     LaunchedEffect(target.key) {
@@ -101,8 +131,8 @@ fun PlayerScreen(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                errorMessage = "تعذّر تشغيل البث: ${error.message ?: "خطأ في المشغّل"}"
+            override fun onPlayerError(error: PlaybackException) {
+                errorMessage = "تعذّر تشغيل البث: ${describePlaybackError(error)}"
             }
         }
         player.addListener(listener)
@@ -143,6 +173,10 @@ fun PlayerScreen(
                 PlayerView(ctx).apply {
                     this.player = player
                     useController = true
+                    // TextureView avoids the hardware overlay path that
+                    // rendered a solid blue picture (audio only) for live
+                    // channels and movies on the owner's box in v0.1.0.
+                    setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 }
             },
@@ -157,4 +191,19 @@ fun PlayerScreen(
             )
         }
     }
+}
+
+/**
+ * Surfaces the real failure — the Media3 error code plus the root cause
+ * message (for example an HTTP response code from the panel) — instead of
+ * the generic "Source error" label v0.1.0 showed, so a screenshot of the
+ * error is enough to diagnose it.
+ */
+private fun describePlaybackError(error: PlaybackException): String {
+    val causeDetail = generateSequence(error.cause) { it.cause }
+        .mapNotNull { cause -> cause.message?.takeIf { it.isNotBlank() } }
+        .firstOrNull()
+    return listOfNotNull(error.errorCodeName, causeDetail)
+        .joinToString(" — ")
+        .ifBlank { error.message ?: "خطأ في المشغّل" }
 }
