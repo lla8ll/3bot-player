@@ -1,6 +1,7 @@
 package dev.bot3.player.ui.player
 
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.media3.ui.PlayerView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.bot3.player.AppContainer
+import dev.bot3.player.R
 import dev.bot3.player.data.library.PlaybackTarget
 import dev.bot3.player.data.xtream.ContentType
 import dev.bot3.player.data.xtream.XtreamUrls
@@ -170,13 +172,15 @@ fun PlayerScreen(
     ) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                // Inflated from XML: in Media3 1.4.1 the surface type can
+                // only be set as a layout attribute (no public setter; the
+                // SURFACE_TYPE_* constants are private). TextureView avoids
+                // the hardware overlay path that rendered a solid blue
+                // picture (audio only) for live channels and movies on the
+                // owner's box in v0.1.0.
+                (LayoutInflater.from(ctx).inflate(R.layout.view_player, null) as PlayerView).apply {
                     this.player = player
                     useController = true
-                    // TextureView avoids the hardware overlay path that
-                    // rendered a solid blue picture (audio only) for live
-                    // channels and movies on the owner's box in v0.1.0.
-                    setSurfaceType(PlayerView.SURFACE_TYPE_TEXTURE_VIEW)
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                 }
             },
