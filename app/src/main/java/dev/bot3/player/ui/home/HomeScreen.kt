@@ -50,6 +50,10 @@ import dev.bot3.player.ui.theme.Bot3Colors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collect
+import dev.bot3.player.data.Catalogue
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,14 +78,18 @@ class HomeViewModel(
     private val _state = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = _state.asStateFlow()
 
-    val favoriteKeys: StateFlow<List<String>> = libraryRepository.favoriteKeys
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val favoriteKeys = libraryRepository.favoriteKeys.map { it.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
-    private val historyByKey = libraryRepository.recentHistory
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val resumePositions = libraryRepository.recentHistory
+        .map { history -> history.associate { it.itemKey to it.resumablePositionMs } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    private val _focused = MutableStateFlow<PlaybackTarget?>(null)
+    val focused = _focused.asStateFlow()
 
     private val tabs = mutableMapOf<ContentType, HomeUiState>()
-    private val originals = mutableMapOf<ContentType, List<BrowseItem>>()
+    private val originals = mutableMapOf<ContentType, Catalogue>()
     private val pending = mutableMapOf<ContentType, Job>()
 
     init {
@@ -98,25 +106,34 @@ class HomeViewModel(
         pending.clear()
         tabs.clear()
         originals.clear()
+        _focused.value = null
         _state.value = HomeUiState()
     }
 
     fun selectType(type: ContentType) {
         val previous = _state.value
         if (previous.type == type) return
-        if (!previous.loading) tabs[previous.type] = previous
+        if (!previous.loading) tabs[previous.type] = previous.copy(preview = _focused.value)
         load(type)
     }
 
     private fun load(type: ContentType) {
-        tabs[type]?.let { _state.value = it; return }
+        tabs[type]?.let {
+            _state.value = it
+            _focused.value = it.preview
+            return
+        }
         _state.value = HomeUiState(type = type)
         if (pending[type]?.isActive == true) return
         pending[type] = viewModelScope.launch {
             val result = try {
-                val categories = sessionRepository.categories(type)
-                val items = sessionRepository.allItems(type)
-                originals[type] = items
+                val (categories, catalogue) = coroutineScope {
+                    val groups = async { sessionRepository.categories(type) }
+                    val section = sessionRepository.catalogue(type)
+                    groups.await() to section
+                }
+                originals[type] = catalogue
+                val items = catalogue.items
                 HomeUiState(type = type, loading = false, categories = categories,
                     items = items, preview = items.firstOrNull()?.toTarget())
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -125,7 +142,10 @@ class HomeViewModel(
                 HomeUiState(type = type, loading = false, error = "تعذّر تحميل القائمة. تحقّق من الاتصال.")
             }
             tabs[type] = result
-            if (_state.value.type == type) _state.value = result
+            if (_state.value.type == type) {
+                _state.value = result
+                _focused.value = result.preview
+            }
         }
     }
 
@@ -143,8 +163,8 @@ class HomeViewModel(
     }
 
     fun selectCategory(categoryId: String?) {
-        val all = originals[_state.value.type].orEmpty()
-        val filtered = if (categoryId == null) all else all.filter { it.categoryId == categoryId }
+        val filtered = originals[_state.value.type]?.inCategory(categoryId).orEmpty()
+        _focused.value = filtered.firstOrNull()?.toTarget()
         _state.value = _state.value.copy(
             selectedCategoryId = categoryId,
             items = filtered,
@@ -153,11 +173,8 @@ class HomeViewModel(
     }
 
     fun setPreview(target: PlaybackTarget) {
-        _state.value = _state.value.copy(preview = target)
+        _focused.value = target
     }
-
-    fun resumePositionMs(target: PlaybackTarget): Long =
-        historyByKey.value.firstOrNull { it.itemKey == target.key }?.resumablePositionMs ?: 0
 
     fun toggleFavorite(target: PlaybackTarget) {
         viewModelScope.launch {
@@ -193,7 +210,6 @@ fun HomeScreen(
     onLoggedOut: () -> Unit
 ) {
     val state by viewModel.state.collectAsState()
-    val favoriteKeys by viewModel.favoriteKeys.collectAsState()
     val firstCategoryFocus = remember { FocusRequester() }
 
     val categoryLists = ContentType.entries.associateWith { key(it) { rememberLazyListState() } }
@@ -269,7 +285,7 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         itemsIndexed(state.items, key = { i, item -> "${item.type}:${item.id}:$i" }) { index, item ->
-                            val target = item.toTarget()
+                            val target = remember(item) { item.toTarget() }
                             NumberedRow(
                                 number = index + 1,
                                 title = item.name,
@@ -282,19 +298,28 @@ fun HomeScreen(
                     }
 
                     // --- Other side: preview ---
-                    val preview = state.preview
-                    PreviewPanel(
-                        target = preview,
-                        isFavorite = preview != null && preview.key in favoriteKeys,
-                        resumePositionMs = preview?.let { viewModel.resumePositionMs(it) } ?: 0,
-                        onPlay = onPlay,
-                        onToggleFavorite = { viewModel.toggleFavorite(it) },
-                        modifier = Modifier.weight(1.42f).fillMaxHeight()
-                    )
+                    FocusedPreview(viewModel, onPlay, Modifier.weight(1.42f).fillMaxHeight())
                 }
             }
         }
     }
+}
+
+// Read frequently changing focus here so scrolling does not recompose both lists.
+@Composable
+private fun FocusedPreview(viewModel: HomeViewModel, onPlay: (PlaybackTarget) -> Unit, modifier: Modifier) {
+    val target by viewModel.focused.collectAsState()
+    val favorites by viewModel.favoriteKeys.collectAsState()
+    val positions by viewModel.resumePositions.collectAsState()
+    val key = target?.key
+    PreviewPanel(
+        target = target,
+        isFavorite = key != null && key in favorites,
+        resumePositionMs = positions[key] ?: 0L,
+        onPlay = onPlay,
+        onToggleFavorite = viewModel::toggleFavorite,
+        modifier = modifier
+    )
 }
 
 @Composable

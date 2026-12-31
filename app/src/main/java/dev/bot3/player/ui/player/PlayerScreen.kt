@@ -46,7 +46,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /**
@@ -83,7 +82,7 @@ fun PlayerScreen(
         // - Decoder fallback: if the hardware decoder cannot render a
         //   stream, ExoPlayer retries with another decoder instead of
         //   playing audio over a solid blue picture (live + movies in v0.1.0).
-        val httpClient = OkHttpClient.Builder()
+        val httpClient = dev.bot3.player.data.xtream.XtreamApiClient.defaultClient.newBuilder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .apply {

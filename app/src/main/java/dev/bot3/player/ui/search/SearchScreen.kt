@@ -62,13 +62,14 @@ class SearchViewModel(
             return
         }
         searchJob = viewModelScope.launch {
-            delay(350) // debounce while typing on the TV keyboard
+            delay(150) // debounce while typing on the TV keyboard
             _state.value = _state.value.copy(searching = true, searchedQuery = query)
             runCatching { sessionRepository.search(query) }
                 .onSuccess { results ->
                     _state.value = SearchUiState(results = results, searchedQuery = query)
                 }
                 .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
                     _state.value = SearchUiState(searchedQuery = query)
                 }
         }
@@ -86,7 +87,7 @@ fun SearchScreen(
     onOpenSeries: (Int) -> Unit
 ) {
     val state by viewModel.state.collectAsState()
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(state.searchedQuery) }
 
     Column(
         modifier = Modifier.fillMaxSize().background(Bot3Colors.Backdrop).padding(28.dp)
