@@ -93,4 +93,17 @@ class PlaybackTest {
         assertTrue(runCatching { cache.get(1) { error("offline") } }.isFailure)
         assertEquals("ok", cache.get(1) { "ok" })
     }
+
+    @Test fun categoryLookupReusesResultsForLargeCatalogues() = runBlocking {
+        val rows = List(50000) { index ->
+            dev.bot3.player.data.BrowseItem(index, "Item $index", "", (index % 100).toString(), ContentType.VOD, index)
+        }
+        val catalogue = dev.bot3.player.data.Catalogue(rows)
+        assertSame(rows, catalogue.inCategory(null))
+        val group = catalogue.inCategory("17")
+        assertEquals(500, group.size)
+        repeat(1000) { assertSame(group, catalogue.inCategory("17")) }
+        assertTrue(catalogue.inCategory("missing").isEmpty())
+        assertEquals(49999, catalogue.matching("item 49999").single().id)
+    }
 }

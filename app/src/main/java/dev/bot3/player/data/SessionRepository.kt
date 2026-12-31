@@ -11,6 +11,9 @@ import dev.bot3.player.data.xtream.VodStream
 import dev.bot3.player.data.xtream.XtreamApiClient
 import dev.bot3.player.data.xtream.XtreamCredentials
 import dev.bot3.player.data.xtream.XtreamUrls
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
@@ -47,7 +50,7 @@ class SessionRepository(
     private var api: XtreamApiClient? = null
 
     private var categoriesCache = SessionCache<ContentType, List<Category>>()
-    private var itemsCache = SessionCache<ContentType, List<BrowseItem>>()
+    private var itemsCache = SessionCache<ContentType, Catalogue>()
     private var episodesCache = SessionCache<Int, SeriesInfoResponse>()
 
     fun clearCatalogues() {
@@ -70,9 +73,9 @@ class SessionRepository(
             ?: return Result.failure(IllegalArgumentException("Invalid server address"))
         val creds = XtreamCredentials(normalized, username.trim(), password)
         val client = XtreamApiClient(creds)
-        return runCatching { client.authenticate() }.mapCatching { auth ->
+        return runCatching { withContext(Dispatchers.IO) { client.authenticate() } }.mapCatching { auth ->
             check(auth.userInfo?.isAuthenticated == true) { "Authentication rejected by the panel" }
-            credentialsStore.save(creds)
+            withContext(Dispatchers.IO) { credentialsStore.save(creds) }
             activate(creds, client)
             auth
         }
@@ -101,44 +104,52 @@ class SessionRepository(
 
     suspend fun categories(type: ContentType): List<Category> {
         val client = requireApi()
-        return categoriesCache.get(type) { withContext(Dispatchers.IO) {
-            when (type) {
-            ContentType.LIVE -> client.getLiveCategories()
-            ContentType.VOD -> client.getVodCategories()
-            ContentType.SERIES -> client.getSeriesCategories()
+        return categoriesCache.get(type) {
+            withContext(Dispatchers.IO) {
+                when (type) {
+                    ContentType.LIVE -> client.getLiveCategories()
+                    ContentType.VOD -> client.getVodCategories()
+                    ContentType.SERIES -> client.getSeriesCategories()
+                }
+            }
         }
-        } }
     }
 
-    /** Full catalogue of a section (Xtream has no server-side search; filtering is local). */
-    suspend fun allItems(type: ContentType): List<BrowseItem> {
+    internal suspend fun catalogue(type: ContentType): Catalogue {
         val client = requireApi()
-        return itemsCache.get(type) { withContext(Dispatchers.IO) {
-            when (type) {
-            ContentType.LIVE -> client.getLiveStreams().map {
-                BrowseItem(it.num, it.name, it.streamIcon, it.categoryId, ContentType.LIVE, it.streamId)
-            }
-            ContentType.VOD -> client.getVodStreams().map {
-                BrowseItem(it.num, it.name, it.streamIcon, it.categoryId, ContentType.VOD, it.streamId, it.containerExtension)
-            }
-            ContentType.SERIES -> client.getSeries().map {
-                BrowseItem(it.num, it.name, it.cover, it.categoryId, ContentType.SERIES, it.seriesId)
+        return itemsCache.get(type) {
+            withContext(Dispatchers.IO) {
+                val items = when (type) {
+                    ContentType.LIVE -> client.getLiveStreams().map {
+                        BrowseItem(it.num, it.name, it.streamIcon, it.categoryId, ContentType.LIVE, it.streamId)
+                    }
+                    ContentType.VOD -> client.getVodStreams().map {
+                        BrowseItem(it.num, it.name, it.streamIcon, it.categoryId, ContentType.VOD, it.streamId, it.containerExtension)
+                    }
+                    ContentType.SERIES -> client.getSeries().map {
+                        BrowseItem(it.num, it.name, it.cover, it.categoryId, ContentType.SERIES, it.seriesId)
+                    }
+                }
+                Catalogue(items)
             }
         }
-        } }
     }
 
     suspend fun seriesInfo(seriesId: Int): SeriesInfoResponse {
         val client = requireApi()
-        return episodesCache.get(seriesId) { withContext(Dispatchers.IO) { client.getSeriesInfo(seriesId) } }
+        return episodesCache.get(seriesId) {
+            withContext(Dispatchers.IO) { client.getSeriesInfo(seriesId) }
+        }
     }
 
-    /** Case-insensitive local search across all three sections. */
-    suspend fun search(query: String): Map<ContentType, List<BrowseItem>> {
+    suspend fun search(query: String): Map<ContentType, List<BrowseItem>> = coroutineScope {
         val q = query.trim()
-        if (q.isEmpty()) return emptyMap()
-        return ContentType.entries.associateWith { type ->
-            allItems(type).filter { it.name.contains(q, ignoreCase = true) }
-        }.filterValues { it.isNotEmpty() }
+        if (q.isEmpty()) return@coroutineScope emptyMap()
+        ContentType.entries.map { type ->
+            async {
+                val section = catalogue(type)
+                type to withContext(Dispatchers.Default) { section.matching(q) }
+            }
+        }.awaitAll().toMap().filterValues { it.isNotEmpty() }
     }
 }

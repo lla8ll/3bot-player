@@ -70,10 +70,6 @@ class MainActivity : ComponentActivity() {
                     val libraryViewModel: LibraryViewModel = viewModel(
                         factory = factory { LibraryViewModel(appContainer.libraryRepository) }
                     )
-                    val searchViewModel: SearchViewModel = viewModel(
-                        factory = factory { SearchViewModel(appContainer.sessionRepository) }
-                    )
-
                     val play: (PlaybackTarget) -> Unit = { target ->
                         if (target.type == dev.bot3.player.data.xtream.ContentType.SERIES && target.episodeNumber == null) {
                             target.seriesId?.let { navController.navigate(Routes.series(it)) }
@@ -137,7 +133,7 @@ class MainActivity : ComponentActivity() {
                         }
                         composable(Routes.SEARCH) {
                             SearchScreen(
-                                viewModel = searchViewModel,
+                                viewModel = viewModel<SearchViewModel>(factory = factory { SearchViewModel(appContainer.sessionRepository) }),
                                 onPlay = play,
                                 onOpenSeries = { navController.navigate(Routes.series(it)) }
                             )
