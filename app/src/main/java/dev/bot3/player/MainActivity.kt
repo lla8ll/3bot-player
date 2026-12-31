@@ -62,9 +62,6 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val navController = rememberNavController()
 
-                    val loginViewModel: LoginViewModel = viewModel(
-                        factory = factory { LoginViewModel(appContainer.sessionRepository) }
-                    )
                     val homeViewModel: HomeViewModel = viewModel(
                         factory = factory {
                             HomeViewModel(appContainer.sessionRepository, appContainer.libraryRepository)
@@ -78,14 +75,18 @@ class MainActivity : ComponentActivity() {
                     )
 
                     val play: (PlaybackTarget) -> Unit = { target ->
-                        appContainer.pendingPlayback.value = target
-                        navController.navigate(Routes.PLAYER)
+                        if (target.type == dev.bot3.player.data.xtream.ContentType.SERIES && target.episodeNumber == null) {
+                            target.seriesId?.let { navController.navigate(Routes.series(it)) }
+                        } else {
+                            appContainer.pendingPlayback.value = target
+                            navController.navigate(Routes.PLAYER)
+                        }
                     }
 
                     NavHost(navController = navController, startDestination = Routes.LOGIN) {
                         composable(Routes.LOGIN) {
                             LoginScreen(
-                                viewModel = loginViewModel,
+                                viewModel = viewModel<LoginViewModel>(factory = factory { LoginViewModel(appContainer.sessionRepository) }),
                                 onLoggedIn = {
                                     navController.navigate(Routes.HOME) {
                                         popUpTo(Routes.LOGIN) { inclusive = true }
@@ -102,6 +103,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenFavorites = { navController.navigate(Routes.FAVORITES) },
                                 onOpenHistory = { navController.navigate(Routes.HISTORY) },
                                 onLoggedOut = {
+                                    appContainer.pendingPlayback.value = null
                                     navController.navigate(Routes.LOGIN) {
                                         popUpTo(Routes.HOME) { inclusive = true }
                                     }

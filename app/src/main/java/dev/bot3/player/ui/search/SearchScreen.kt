@@ -89,7 +89,7 @@ fun SearchScreen(
     var query by remember { mutableStateOf("") }
 
     Column(
-        modifier = Modifier.fillMaxSize().background(Bot3Colors.Navy).padding(28.dp)
+        modifier = Modifier.fillMaxSize().background(Bot3Colors.Backdrop).padding(28.dp)
     ) {
         Text(
             text = "بحث",

@@ -68,14 +68,20 @@ class SeriesDetailViewModel(
         viewModelScope.launch {
             runCatching { sessionRepository.seriesInfo(seriesId) }
                 .onSuccess { info ->
-                    episodesBySeason = info.episodes
+                    episodesBySeason = info.episodes.mapValues { (number, entries) ->
+                        entries.filter { it.playbackId != null }.distinctBy { it.playbackId }
+                            .map { it.copy(season = number.toIntOrNull() ?: it.season) }
+                    }.filterValues { it.isNotEmpty() }
                     seriesName = info.info?.name ?: ""
                     cover = info.info?.cover ?: ""
-                    val seasons = info.seasons.sortedBy { it.seasonNumber }
+                    val seasons = episodesBySeason.keys.mapNotNull { it.toIntOrNull() }.sorted().map { n ->
+                        info.seasons.firstOrNull { it.seasonNumber == n } ?: Season(seasonNumber = n)
+                    }
                     val firstSeason = seasons.firstOrNull()?.seasonNumber
                     _state.value = SeriesDetailUiState(
                         loading = false,
                         title = seriesName,
+                        error = if (seasons.isEmpty()) "لا توجد حلقات بمعرّف تشغيل صالح" else null,
                         plot = info.info?.plot ?: "",
                         seasons = seasons,
                         selectedSeason = firstSeason,
@@ -85,7 +91,7 @@ class SeriesDetailViewModel(
                 .onFailure { e ->
                     _state.value = SeriesDetailUiState(
                         loading = false,
-                        error = "تعذّر تحميل حلقات المسلسل: ${e.message ?: "خطأ غير معروف"}"
+                        error = "تعذّر تحميل الحلقات. تحقّق من الاتصال وأعد فتح المسلسل."
                     )
                 }
         }
@@ -104,7 +110,7 @@ class SeriesDetailViewModel(
 
     fun episodeTarget(episode: Episode): PlaybackTarget = PlaybackTarget(
         type = ContentType.SERIES,
-        streamId = episode.id,
+        streamId = requireNotNull(episode.playbackId),
         name = "$seriesName — الموسم ${episode.season} حلقة ${episode.episodeNum}" +
             if (episode.title.isNotBlank() && !episode.title.contains(seriesName, ignoreCase = true)) {
                 ": ${episode.title}"
@@ -128,7 +134,7 @@ fun SeriesDetailScreen(
     LaunchedEffect(seriesId) { viewModel.load(seriesId) }
 
     Column(
-        modifier = Modifier.fillMaxSize().background(Bot3Colors.Navy).padding(28.dp)
+        modifier = Modifier.fillMaxSize().background(Bot3Colors.Backdrop).padding(28.dp)
     ) {
         Text(
             text = state.title.ifBlank { "المسلسل" },
@@ -168,7 +174,7 @@ fun SeriesDetailScreen(
                     modifier = Modifier.weight(2.2f).fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    itemsIndexed(state.episodes, key = { _, ep -> ep.id }) { index, episode ->
+                    itemsIndexed(state.episodes, key = { _, ep -> requireNotNull(ep.playbackId) }) { index, episode ->
                         NumberedRow(
                             number = index + 1,
                             title = episode.title.ifBlank { "حلقة ${episode.episodeNum}" },

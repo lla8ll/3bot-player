@@ -1,6 +1,7 @@
 package dev.bot3.player.data.xtream
 
 import dev.bot3.player.data.library.PlaybackTarget
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -19,13 +20,27 @@ object XtreamUrls {
         "${creds.baseUrl}/movie/${creds.username}/${creds.password}/$streamId.$containerExtension"
 
     /** Series episode: {server}/series/{user}/{pass}/{episode_id}.{container_extension} */
-    fun seriesEpisode(creds: XtreamCredentials, episodeId: String, containerExtension: String): String =
-        "${creds.baseUrl}/series/${creds.username}/${creds.password}/$episodeId.$containerExtension"
+    fun seriesEpisode(creds: XtreamCredentials, episodeId: String, containerExtension: String): String {
+        val id = episodeId.trim()
+        require(id.isNotEmpty() && id != "0" && !id.equals("null", true)) { "Missing episode identifier" }
+        val extension = containerExtension.trim().trimStart('.').lowercase()
+            .takeIf { it.matches(Regex("[a-z0-9]{1,12}")) && it != "null" } ?: "mp4"
+        return creds.baseUrl.toHttpUrl().newBuilder()
+            .query(null).fragment(null)
+            .addPathSegment("series")
+            .addPathSegment(creds.username)
+            .addPathSegment(creds.password)
+            .addPathSegment("$id.$extension")
+            .build().toString()
+    }
 
     fun forTarget(creds: XtreamCredentials, target: PlaybackTarget): String = when (target.type) {
         ContentType.LIVE -> live(creds, target.streamId.toIntOrNull() ?: 0)
         ContentType.VOD -> vod(creds, target.streamId.toIntOrNull() ?: 0, target.containerExtension.ifBlank { "mp4" })
-        ContentType.SERIES -> seriesEpisode(creds, target.streamId, target.containerExtension.ifBlank { "mp4" })
+        ContentType.SERIES -> {
+            require(target.episodeNumber != null) { "Choose an episode first" }
+            seriesEpisode(creds, target.streamId, target.containerExtension)
+        }
     }
 
     fun isValidServerUrl(raw: String): Boolean {

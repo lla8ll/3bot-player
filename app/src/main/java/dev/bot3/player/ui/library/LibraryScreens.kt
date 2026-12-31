@@ -67,7 +67,7 @@ fun FavoritesScreen(
     val favorites by viewModel.favorites.collectAsState()
 
     Column(
-        modifier = Modifier.fillMaxSize().background(Bot3Colors.Navy).padding(28.dp)
+        modifier = Modifier.fillMaxSize().background(Bot3Colors.Backdrop).padding(28.dp)
     ) {
         Text(
             text = "المفضلة",
@@ -113,7 +113,7 @@ fun HistoryScreen(
     val history by viewModel.history.collectAsState()
 
     Column(
-        modifier = Modifier.fillMaxSize().background(Bot3Colors.Navy).padding(28.dp)
+        modifier = Modifier.fillMaxSize().background(Bot3Colors.Backdrop).padding(28.dp)
     ) {
         Text(
             text = "سجل المشاهدة",

@@ -114,25 +114,25 @@ fun LoginScreen(
     )
 
     Box(
-        modifier = Modifier.fillMaxSize().background(Bot3Colors.Navy),
+        modifier = Modifier.fillMaxSize().background(Bot3Colors.Backdrop),
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.width(560.dp),
+            modifier = Modifier.width(480.dp).background(Bot3Colors.NavyCard, RoundedCornerShape(24.dp)).padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "3bot player",
-                style = MaterialTheme.typography.displayMedium,
+                text = "3bot   /   PLAYER",
+                style = MaterialTheme.typography.headlineLarge,
                 color = Bot3Colors.Cyan
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "مشغّل IPTV لاشتراكك الخاص — سجّل الدخول ببيانات Xtream Codes",
+                text = "أدخل بيانات اشتراك Xtream لفتح مكتبتك",
                 style = MaterialTheme.typography.bodyLarge,
                 color = Bot3Colors.TextSecondary
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(10.dp))
 
             OutlinedTextField(
                 value = server,
@@ -142,7 +142,7 @@ fun LoginScreen(
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth().focusRequester(firstFieldFocus)
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = username,
                 onValueChange = { username = it },
@@ -151,7 +151,7 @@ fun LoginScreen(
                 colors = fieldColors,
                 modifier = Modifier.fillMaxWidth()
             )
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
@@ -163,7 +163,7 @@ fun LoginScreen(
             )
 
             if (state.error != null) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     text = state.error!!,
                     style = MaterialTheme.typography.bodyMedium,
@@ -171,7 +171,7 @@ fun LoginScreen(
                 )
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(18.dp))
             Surface(
                 onClick = { if (!state.loading) viewModel.login(server, username, password) },
                 shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(28.dp)),
