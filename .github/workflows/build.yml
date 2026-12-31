@@ -1,6 +1,5 @@
-# جاهز للاستخدام عند إنشاء مستودع GitHub للمشروع لاحقًا بموافقة عبدالله.
-# يبني APK تصحيح (debug) ويرفعه كـ artifact — بدون أي بيانات اشتراك.
-name: Build debug APK
+# Test the TV app; publish a durably signed release only on main.
+name: Build and test Player
 
 
 on:
@@ -48,8 +47,11 @@ jobs:
           mkdir -p app/src/androidTest/assets
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=480x270:rate=24 -f lavfi -i anullsrc=r=44100:cl=stereo -t 20 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart app/src/androidTest/assets/sample.mp4
 
-      - name: Build debug APK
-        run: gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest --stacktrace
+      - name: Verify approved branding
+        run: python3 tools/check-branding.py
+
+      - name: Build APKs and run unit tests
+        run: gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease --stacktrace
       - name: Verify tests and APK
         run: |
           python3 - <<'PY'
@@ -61,7 +63,7 @@ jobs:
           PY
           APK=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "^package: name='dev.bot3.player' versionCode='4' versionName='0.1.3'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "^package: name='dev.bot3.player' versionCode='5' versionName='0.1.4'"
 
 
       - name: Upload APK
@@ -70,6 +72,29 @@ jobs:
           name: 3bot-player-debug
           path: app/build/outputs/apk/debug/*.apk
 
+
+      - name: Sign release with durable Player key
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release 3bot Player v0.1.4')))
+        env:
+          PLAYER_KEYSTORE: ${{ secrets.PLAYER_KEYSTORE_BASE64 }}
+          PLAYER_KEY_PASSWORD: ${{ secrets.PLAYER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keydir=$(mktemp -d)
+          trap 'rm -rf "$keydir"' EXIT
+          test -n "$PLAYER_KEYSTORE" && test -n "$PLAYER_KEY_PASSWORD"
+          printf '%s' "$PLAYER_KEYSTORE" | base64 -d > "$keydir/player.keystore"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$keydir/aligned.apk"
+          "$tools/apksigner" sign --ks "$keydir/player.keystore" --ks-key-alias 3bot-player --ks-pass env:PLAYER_KEY_PASSWORD --key-pass env:PLAYER_KEY_PASSWORD --out 3bot-player-v0.1.4.apk "$keydir/aligned.apk"
+          "$tools/apksigner" verify --print-certs 3bot-player-v0.1.4.apk | tee cert.txt
+          grep -F '5e801a878cbf41bb19c533f6a976216fc72e1ae9fd16649d41311148d4d5abbb' cert.txt
+          "$tools/zipalign" -c -p 4 3bot-player-v0.1.4.apk
+          "$tools/aapt" dump badging 3bot-player-v0.1.4.apk | tee badging.txt
+          grep -F "package: name='dev.bot3.player' versionCode='5' versionName='0.1.4'" badging.txt
+          grep -F "application-label:'3BOT Player'" badging.txt
+          ! grep -F 'application-debuggable' badging.txt
 
       - name: Run TV playback and navigation test
         uses: reactivecircus/android-emulator-runner@v2
@@ -89,14 +114,14 @@ jobs:
           path: screens/*.png
           if-no-files-found: warn
 
-      - name: Publish tested 0.1.3 build
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release 3bot Player v0.1.3')))
+      - name: Publish tested 0.1.4 build
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release 3bot Player v0.1.4')))
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cp app/build/outputs/apk/debug/app-debug.apk 3bot-player-v0.1.3.apk
+          test -s 3bot-player-v0.1.4.apk
           for image in screens/0*.png; do file "$image" | grep 'PNG image data'; done
-          sha256sum 3bot-player-v0.1.3.apk > SHA256SUMS
-          gh release create v0.1.3 --target "$GITHUB_SHA" --title '3bot Player v0.1.3 — تحسين سرعة التصفح والحلقات' --notes 'فهرسة التصنيفات وتحسين البحث واستجابة الريموت، تصحيح اختيار معرّف الحلقة ومعالجة رد 406، حفظ القوائم في الجلسة وزر تحديث وواجهة عربية للتلفزيون. اللقطات من محاكي ببيانات تجريبية. نسخة debug، قد يختلف التوقيع عن الإصدار السابق.' 3bot-player-v0.1.3.apk SHA256SUMS screens/0*.png
-          gh release view v0.1.3 --json url,assets --jq '.url, (.assets[] | [.name,.size,.digest] | @tsv)'
+          sha256sum 3bot-player-v0.1.4.apk > SHA256SUMS
+          gh release create v0.1.4 --target "$GITHUB_SHA" --title '3BOT Player v0.1.4 — الهوية الجديدة' --notes 'الأيقونة والبانر الرسميان الجديدان، مع الحفاظ على وظائف المشغّل ومعرّف الحزمة. APK إصدار موقّع بمفتاح ثابت للإصدارات المقبلة. ملاحظة: النسخ السابقة كانت debug بتوقيع مؤقت؛ إذا رفض الجهاز التحديث بسبب اختلاف التوقيع، احفظ بيانات اشتراكك أولًا. لا تحذف النسخة القديمة قبل أن تكون مستعدًا لفقد بيانات التطبيق المحلية. اللقطات من محاكي ببيانات تجريبية.' 3bot-player-v0.1.4.apk SHA256SUMS screens/0*.png
+          gh release view v0.1.4 --json url,assets --jq '.url, (.assets[] | [.name,.size,.digest] | @tsv)'

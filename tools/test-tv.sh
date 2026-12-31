@@ -19,3 +19,14 @@ for name in failure 01-login 02-live 03-movies 04-series 05-episodes; do
   fi
 done
 grep -q 'OK (1 test)' result.txt
+
+# On publishing builds also smoke-test the exact non-debug, signed APK.
+if [[ -f 3bot-player-v0.1.4.apk ]]; then
+  adb uninstall dev.bot3.player.test
+  adb uninstall dev.bot3.player
+  adb install 3bot-player-v0.1.4.apk
+  adb shell am start -W -n dev.bot3.player/.MainActivity | tee release-start.txt
+  grep -q 'Status: ok' release-start.txt
+  adb shell pidof dev.bot3.player
+  adb exec-out screencap -p > screens/06-signed-release.png
+fi
