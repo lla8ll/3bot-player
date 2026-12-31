@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+adb shell wm size 1920x1080
+adb shell wm density 320
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 0
+adb shell settings put secure show_ime_with_hard_keyboard 0
+adb shell settings put global policy_control immersive.full=dev.bot3.player
+adb install -t app/build/outputs/apk/debug/app-debug.apk
+adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+mkdir -p screens
+adb shell am instrument -w dev.bot3.player.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
+adb exec-out screencap -p > screens/end.png
+for name in 01-login 02-live 03-movies 04-series 05-episodes; do
+  adb exec-out run-as dev.bot3.player cat "files/screens/$name.png" > "screens/$name.png"
+  file "screens/$name.png"
+done
+grep -q 'OK (1 test)' result.txt
