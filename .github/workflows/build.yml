@@ -13,6 +13,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -39,8 +40,28 @@ jobs:
           gradle-version: '8.7'
 
 
+      - name: Prepare isolated TV fixture
+        run: |
+          sudo chmod 666 /dev/kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          mkdir -p app/src/androidTest/assets
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=480x270:rate=24 -f lavfi -i anullsrc=r=44100:cl=stereo -t 20 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -movflags +faststart app/src/androidTest/assets/sample.mp4
+
       - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest --stacktrace
+      - name: Verify tests and APK
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          tests = [ET.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml')]
+          count = sum(int(t.attrib['tests']) - int(t.attrib['skipped']) for t in tests)
+          assert count > 0
+          print(f'{count} tests passed')
+          PY
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "^package: name='dev.bot3.player' versionCode='3' versionName='0.1.2'"
 
 
       - name: Upload APK
@@ -50,22 +71,32 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
 
 
-      - name: Prepare release APK
-        if: github.event_name == 'workflow_dispatch'
-        run: cp app/build/outputs/apk/debug/app-debug.apk 3bot-player-v0.1.1.apk
-
-
-      - name: Publish release v0.1.1
-        if: github.event_name == 'workflow_dispatch'
-        uses: softprops/action-gh-release@v2
+      - name: Run TV playback and navigation test
+        uses: reactivecircus/android-emulator-runner@v2
         with:
-          tag_name: v0.1.1
-          name: 3bot player v0.1.1 — إصلاحات التشغيل والجلسة والشعار
-          body: |
-            إصدار إصلاحي بعد أول اختبار فعلي على الجهاز:
-            - إصلاح خطأ «لا توجد جلسة» عند بدء التشغيل وزر إعادة محاولة.
-            - إصلاح عرض الفيديو (صوت فقط وصورة زرقاء) في القنوات والأفلام.
-            - إصلاح جلب حلقات المسلسلات (Source error) وإظهار سبب الخطأ الحقيقي.
-            - بانر تلفزيون وأيقونة بشعار 3bot المعتمد.
-            ثبّت التحديث فوق النسخة الحالية بنفس الطريقة، وبيانات دخولك محفوظة.
-          files: 3bot-player-v0.1.1.apk
+          api-level: 30
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -skin 1920x1080
+          script: bash tools/test-tv.sh
+
+      - name: Save emulator captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-screens
+          path: screens/*.png
+          if-no-files-found: warn
+
+      - name: Publish tested 0.1.2 build
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'Release 3bot Player v0.1.2')))
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/debug/app-debug.apk 3bot-player-v0.1.2.apk
+          for image in screens/0*.png; do file "$image" | grep 'PNG image data'; done
+          sha256sum 3bot-player-v0.1.2.apk > SHA256SUMS
+          gh release create v0.1.2 --target "$GITHUB_SHA" --title '3bot Player v0.1.2 — الحلقات وواجهة التلفزيون' --notes 'تصحيح اختيار معرّف الحلقة ومعالجة رد 406، حفظ القوائم في الجلسة وزر تحديث وواجهة عربية للتلفزيون. اللقطات من محاكي ببيانات تجريبية. نسخة debug، قد يختلف التوقيع عن الإصدار السابق.' 3bot-player-v0.1.2.apk SHA256SUMS screens/0*.png
+          gh release view v0.1.2 --json url,assets --jq '.url, (.assets[] | [.name,.size,.digest] | @tsv)'

@@ -12,6 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.key
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,7 +49,8 @@ import dev.bot3.player.ui.components.PreviewPanel
 import dev.bot3.player.ui.theme.Bot3Colors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -74,78 +80,75 @@ class HomeViewModel(
     private val historyByKey = libraryRepository.recentHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private var allItems: List<BrowseItem> = emptyList()
-    private var loadInFlight = false
-    private var loadedOnce = false
+    private val tabs = mutableMapOf<ContentType, HomeUiState>()
+    private val originals = mutableMapOf<ContentType, List<BrowseItem>>()
+    private val pending = mutableMapOf<ContentType, Job>()
 
     init {
-        load(ContentType.LIVE)
-        // Cold-start race (the v0.1.0 bug): Home is composed and starts
-        // loading before the saved session finishes restoring, which latched
-        // a permanent "no active session" error. When credentials land,
-        // reload if the first attempt could not complete.
         viewModelScope.launch {
-            sessionRepository.credentials.first { it != null }
-            if (!loadedOnce && !loadInFlight) load(_state.value.type)
-        }
-    }
-
-    fun selectType(type: ContentType) {
-        if (type == _state.value.type && allItems.isNotEmpty()) return
-        load(type)
-    }
-
-    private fun load(type: ContentType) {
-        loadInFlight = true
-        _state.value = HomeUiState(type = type, loading = true)
-        viewModelScope.launch {
-            runCatching {
-                val categories = sessionRepository.categories(type)
-                val items = sessionRepository.allItems(type)
-                categories to items
-            }.onSuccess { (categories, items) ->
-                loadInFlight = false
-                loadedOnce = true
-                allItems = items
-                _state.value = HomeUiState(
-                    type = type,
-                    loading = false,
-                    categories = categories,
-                    items = items,
-                    preview = items.firstOrNull()?.toTarget()
-                )
-            }.onFailure { e ->
-                loadInFlight = false
-                if (sessionRepository.currentCredentials() == null) {
-                    // The session restore is still in flight: stay in the
-                    // loading state instead of latching an error — the init
-                    // collector reloads as soon as credentials arrive.
-                    _state.value = HomeUiState(type = type, loading = true)
-                } else {
-                    _state.value = HomeUiState(
-                        type = type,
-                        loading = false,
-                        error = if (e.message?.contains("No active Xtream session") == true) {
-                            "انتهت الجلسة — سجّل الدخول من جديد"
-                        } else {
-                            "تعذّر تحميل المحتوى: ${e.message ?: "خطأ غير معروف"}"
-                        }
-                    )
-                }
+            sessionRepository.credentials.collect { credentials ->
+                reset()
+                if (credentials != null) load(ContentType.LIVE)
             }
         }
     }
 
+    private fun reset() {
+        pending.values.forEach { it.cancel() }
+        pending.clear()
+        tabs.clear()
+        originals.clear()
+        _state.value = HomeUiState()
+    }
+
+    fun selectType(type: ContentType) {
+        val previous = _state.value
+        if (previous.type == type) return
+        if (!previous.loading) tabs[previous.type] = previous
+        load(type)
+    }
+
+    private fun load(type: ContentType) {
+        tabs[type]?.let { _state.value = it; return }
+        _state.value = HomeUiState(type = type)
+        if (pending[type]?.isActive == true) return
+        pending[type] = viewModelScope.launch {
+            val result = try {
+                val categories = sessionRepository.categories(type)
+                val items = sessionRepository.allItems(type)
+                originals[type] = items
+                HomeUiState(type = type, loading = false, categories = categories,
+                    items = items, preview = items.firstOrNull()?.toTarget())
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                HomeUiState(type = type, loading = false, error = "تعذّر تحميل القائمة. تحقّق من الاتصال.")
+            }
+            tabs[type] = result
+            if (_state.value.type == type) _state.value = result
+        }
+    }
+
+    fun refresh() {
+        val type = _state.value.type
+        reset()
+        sessionRepository.clearCatalogues()
+        load(type)
+    }
+
     fun retry() {
-        if (!loadInFlight) load(_state.value.type)
+        val type = _state.value.type
+        tabs.remove(type)
+        load(type)
     }
 
     fun selectCategory(categoryId: String?) {
-        val filtered = if (categoryId == null) allItems else allItems.filter { it.categoryId == categoryId }
+        val all = originals[_state.value.type].orEmpty()
+        val filtered = if (categoryId == null) all else all.filter { it.categoryId == categoryId }
         _state.value = _state.value.copy(
             selectedCategoryId = categoryId,
             items = filtered,
-            preview = filtered.firstOrNull()?.toTarget() ?: _state.value.preview
+            preview = filtered.firstOrNull()?.toTarget()
         )
     }
 
@@ -193,43 +196,43 @@ fun HomeScreen(
     val favoriteKeys by viewModel.favoriteKeys.collectAsState()
     val firstCategoryFocus = remember { FocusRequester() }
 
-    LaunchedEffect(state.type, state.loading) {
-        if (!state.loading && state.categories.isNotEmpty()) {
-            runCatching { firstCategoryFocus.requestFocus() }
+    val categoryLists = ContentType.entries.associateWith { key(it) { rememberLazyListState() } }
+    val itemLists = ContentType.entries.associateWith { key(it) { rememberLazyListState() } }
+    LaunchedEffect(Unit) { runCatching { firstCategoryFocus.requestFocus() } }
+
+    Column(Modifier.fillMaxSize().background(Bot3Colors.Backdrop).padding(horizontal = 30.dp, vertical = 22.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("3bot", style = MaterialTheme.typography.headlineMedium, color = Bot3Colors.Cyan)
+            Box(Modifier.width(3.dp).height(20.dp).background(Bot3Colors.Magenta))
+            Text("PLAYER", style = MaterialTheme.typography.labelLarge, color = Bot3Colors.TextSecondary)
+            Spacer(Modifier.weight(1f))
+            SectionTab("بحث", false, onOpenSearch)
+            SectionTab("المفضلة", false, onOpenFavorites)
+            SectionTab("السجل", false, onOpenHistory)
+            SectionTab("تحديث", false, viewModel::refresh)
+            SectionTab("خروج", false, { viewModel.logout(onLoggedOut) })
         }
-    }
-
-    Column(
-        modifier = Modifier.fillMaxSize().background(Bot3Colors.Navy).padding(28.dp)
-    ) {
-        // --- Top bar: brand + section tabs + utility actions ---
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "3bot player",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Bot3Colors.Cyan,
-                    modifier = Modifier.padding(end = 18.dp)
-                )
-                SectionTab("البث المباشر", state.type == ContentType.LIVE) { viewModel.selectType(ContentType.LIVE) }
-                SectionTab("الأفلام", state.type == ContentType.VOD) { viewModel.selectType(ContentType.VOD) }
-                SectionTab("المسلسلات", state.type == ContentType.SERIES) { viewModel.selectType(ContentType.SERIES) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                SectionTab("بحث", false, onOpenSearch)
-                SectionTab("المفضلة", false, onOpenFavorites)
-                SectionTab("السجل", false, onOpenHistory)
-                SectionTab("خروج", false) { viewModel.logout(onLoggedOut) }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SectionTab("البث المباشر", state.type == ContentType.LIVE, { viewModel.selectType(ContentType.LIVE) }, Modifier.focusRequester(firstCategoryFocus))
+            SectionTab("الأفلام", state.type == ContentType.VOD, { viewModel.selectType(ContentType.VOD) })
+            SectionTab("المسلسلات", state.type == ContentType.SERIES, { viewModel.selectType(ContentType.SERIES) })
+            Spacer(Modifier.weight(1f))
+            if (!state.loading && state.error == null) {
+                val category = state.categories.find { it.categoryId == state.selectedCategoryId }
+                Text("${category?.categoryName ?: "الكل"}   •   ${state.items.size}",
+                    color = Bot3Colors.Sky, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             }
         }
-
-        Spacer(Modifier.height(20.dp))
-
+        Spacer(Modifier.height(12.dp))
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Brush.horizontalGradient(
+            listOf(Bot3Colors.Magenta, Bot3Colors.Violet, Bot3Colors.Blue, Bot3Colors.Cyan))))
+        Spacer(Modifier.height(14.dp))
         when {
-            state.loading -> CenteredMessage("جارٍ تحميل المحتوى من سيرفر اشتراكك…")
+            state.loading -> CenteredMessage("جارٍ فتح القائمة…")
             state.error != null -> ErrorWithRetry(
                 text = state.error!!,
                 onRetry = { viewModel.retry() }
@@ -241,16 +244,14 @@ fun HomeScreen(
                 ) {
                     // --- Side pane: categories ---
                     LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        state = categoryLists.getValue(state.type),
+                        modifier = Modifier.weight(1f).fillMaxHeight().background(Bot3Colors.NavyCard, RoundedCornerShape(16.dp)).padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         item {
                             CategoryRow(
                                 name = "الكل",
-                                selected = state.selectedCategoryId == null,
-                                modifier = if (state.categories.isNotEmpty()) {
-                                    Modifier.focusRequester(firstCategoryFocus)
-                                } else Modifier
+                                selected = state.selectedCategoryId == null
                             ) { viewModel.selectCategory(null) }
                         }
                         items(state.categories, key = { it.categoryId }) { category ->
@@ -263,10 +264,11 @@ fun HomeScreen(
 
                     // --- Middle pane: numbered items ---
                     LazyColumn(
-                        modifier = Modifier.weight(1.5f).fillMaxHeight(),
+                        state = itemLists.getValue(state.type),
+                        modifier = Modifier.weight(1.55f).fillMaxHeight().padding(horizontal = 5.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        itemsIndexed(state.items, key = { _, item -> "${item.type}:${item.id}" }) { index, item ->
+                        itemsIndexed(state.items, key = { i, item -> "${item.type}:${item.id}:$i" }) { index, item ->
                             val target = item.toTarget()
                             NumberedRow(
                                 number = index + 1,
@@ -287,7 +289,7 @@ fun HomeScreen(
                         resumePositionMs = preview?.let { viewModel.resumePositionMs(it) } ?: 0,
                         onPlay = onPlay,
                         onToggleFavorite = { viewModel.toggleFavorite(it) },
-                        modifier = Modifier.weight(1.3f).fillMaxHeight()
+                        modifier = Modifier.weight(1.42f).fillMaxHeight()
                     )
                 }
             }
@@ -296,8 +298,9 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SectionTab(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SectionTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
+        modifier = modifier,
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(22.dp)),
         colors = ClickableSurfaceDefaults.colors(
@@ -310,7 +313,7 @@ private fun SectionTab(label: String, selected: Boolean, onClick: () -> Unit) {
         Text(
             text = label,
             style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
         )
     }
 }

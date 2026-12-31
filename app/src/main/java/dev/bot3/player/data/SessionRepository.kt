@@ -11,6 +11,8 @@ import dev.bot3.player.data.xtream.VodStream
 import dev.bot3.player.data.xtream.XtreamApiClient
 import dev.bot3.player.data.xtream.XtreamCredentials
 import dev.bot3.player.data.xtream.XtreamUrls
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,8 +46,15 @@ class SessionRepository(
 
     private var api: XtreamApiClient? = null
 
-    private val categoriesCache = mutableMapOf<ContentType, List<Category>>()
-    private val itemsCache = mutableMapOf<ContentType, List<BrowseItem>>()
+    private var categoriesCache = SessionCache<ContentType, List<Category>>()
+    private var itemsCache = SessionCache<ContentType, List<BrowseItem>>()
+    private var episodesCache = SessionCache<Int, SeriesInfoResponse>()
+
+    fun clearCatalogues() {
+        categoriesCache = SessionCache()
+        itemsCache = SessionCache()
+        episodesCache = SessionCache()
+    }
 
     fun currentCredentials(): XtreamCredentials? = _credentials.value
 
@@ -77,37 +86,35 @@ class SessionRepository(
     }
 
     private fun activate(creds: XtreamCredentials, client: XtreamApiClient) {
-        _credentials.value = creds
+        if (_credentials.value == creds && api != null) return
+        clearCatalogues()
         api = client
-        categoriesCache.clear()
-        itemsCache.clear()
+        _credentials.value = creds
     }
 
     suspend fun logout() {
         credentialsStore.clear()
         _credentials.value = null
         api = null
-        categoriesCache.clear()
-        itemsCache.clear()
+        clearCatalogues()
     }
 
     suspend fun categories(type: ContentType): List<Category> {
-        categoriesCache[type]?.let { return it }
         val client = requireApi()
-        val result = when (type) {
+        return categoriesCache.get(type) { withContext(Dispatchers.IO) {
+            when (type) {
             ContentType.LIVE -> client.getLiveCategories()
             ContentType.VOD -> client.getVodCategories()
             ContentType.SERIES -> client.getSeriesCategories()
         }
-        categoriesCache[type] = result
-        return result
+        } }
     }
 
     /** Full catalogue of a section (Xtream has no server-side search; filtering is local). */
     suspend fun allItems(type: ContentType): List<BrowseItem> {
-        itemsCache[type]?.let { return it }
         val client = requireApi()
-        val result: List<BrowseItem> = when (type) {
+        return itemsCache.get(type) { withContext(Dispatchers.IO) {
+            when (type) {
             ContentType.LIVE -> client.getLiveStreams().map {
                 BrowseItem(it.num, it.name, it.streamIcon, it.categoryId, ContentType.LIVE, it.streamId)
             }
@@ -118,11 +125,13 @@ class SessionRepository(
                 BrowseItem(it.num, it.name, it.cover, it.categoryId, ContentType.SERIES, it.seriesId)
             }
         }
-        itemsCache[type] = result
-        return result
+        } }
     }
 
-    suspend fun seriesInfo(seriesId: Int): SeriesInfoResponse = requireApi().getSeriesInfo(seriesId)
+    suspend fun seriesInfo(seriesId: Int): SeriesInfoResponse {
+        val client = requireApi()
+        return episodesCache.get(seriesId) { withContext(Dispatchers.IO) { client.getSeriesInfo(seriesId) } }
+    }
 
     /** Case-insensitive local search across all three sections. */
     suspend fun search(query: String): Map<ContentType, List<BrowseItem>> {

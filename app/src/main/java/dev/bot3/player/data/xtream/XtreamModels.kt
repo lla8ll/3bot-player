@@ -139,6 +139,12 @@ data class Season(
 
 @Serializable
 data class Episode(
+    @SerialName("episode_id")
+    @Serializable(with = FlexStringSerializer::class)
+    val episodeId: String = "",
+    @SerialName("stream_id")
+    @Serializable(with = FlexStringSerializer::class)
+    val streamId: String = "",
     @Serializable(with = FlexStringSerializer::class)
     val id: String = "",
     @SerialName("episode_num")
@@ -148,4 +154,8 @@ data class Episode(
     @SerialName("container_extension") val containerExtension: String = "mp4",
     @Serializable(with = FlexIntSerializer::class)
     val season: Int = 0
-)
+) {
+    val playbackId: String?
+        get() = listOf(episodeId, id, streamId).map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && it != "0" && !it.equals("null", true) && it != "." && it != ".." }
+}

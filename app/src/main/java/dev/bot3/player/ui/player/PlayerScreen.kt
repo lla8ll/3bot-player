@@ -1,5 +1,7 @@
 package dev.bot3.player.ui.player
 
+import dev.bot3.player.data.xtream.EpisodeRequest
+import androidx.media3.datasource.HttpDataSource
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import androidx.compose.foundation.background
@@ -61,7 +63,16 @@ fun PlayerScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
 
-    val player = remember {
+    val url = remember(target, credentials) {
+        credentials?.let { runCatching { XtreamUrls.forTarget(it, target) }.getOrNull() }
+    }
+    if (url == null) {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            Text(if (credentials == null) "انتهت الجلسة" else "اختر حلقة من قائمة المواسم", color = Color.White)
+        }
+        return
+    }
+    val player = remember(url) {
         // v0.1.1 playback hardening for the owner's Xiaomi (Amlogic) TV box:
         // - OkHttp data source: follows the panel's redirects when fetching
         //   media files (the default data source dropped them, which showed
@@ -73,6 +84,9 @@ fun PlayerScreen(
         val httpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            .apply {
+                if (target.type == ContentType.SERIES) addInterceptor(EpisodeRequest(url))
+            }
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()
@@ -92,11 +106,6 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(target.key) {
-        if (credentials == null) {
-            errorMessage = "انتهت الجلسة — سجّل الدخول من جديد"
-            return@LaunchedEffect
-        }
-        val url = XtreamUrls.forTarget(credentials, target)
         val history = container.libraryRepository.historyEntry(target)
         val resumeMs = history?.resumablePositionMs ?: 0
         val mediaItem = MediaItem.Builder()
@@ -197,17 +206,8 @@ fun PlayerScreen(
     }
 }
 
-/**
- * Surfaces the real failure — the Media3 error code plus the root cause
- * message (for example an HTTP response code from the panel) — instead of
- * the generic "Source error" label v0.1.0 showed, so a screenshot of the
- * error is enough to diagnose it.
- */
 private fun describePlaybackError(error: PlaybackException): String {
-    val causeDetail = generateSequence(error.cause) { it.cause }
-        .mapNotNull { cause -> cause.message?.takeIf { it.isNotBlank() } }
-        .firstOrNull()
-    return listOfNotNull(error.errorCodeName, causeDetail)
-        .joinToString(" — ")
-        .ifBlank { error.message ?: "خطأ في المشغّل" }
+    val status = generateSequence(error.cause) { it.cause }
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+    return if (status == null) error.errorCodeName else "HTTP $status — ${error.errorCodeName}"
 }

@@ -1,6 +1,10 @@
 package dev.bot3.player.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
@@ -15,6 +19,7 @@ object Bot3Colors {
     val Blue = Color(0xFF0549B6)
     val Violet = Color(0xFF4011AC)
     val Magenta = Color(0xFFCB16FB)
+    val Backdrop = Brush.linearGradient(listOf(NavyCardFocused, Navy, Navy, Violet.copy(alpha = 0.32f)))
     val TextPrimary = Color(0xFFF4F6FF)
     val TextSecondary = Color(0xFFB9C0E8)
 }
@@ -33,5 +38,7 @@ private val Bot3ColorScheme = darkColorScheme(
 
 @Composable
 fun ThreeBotPlayerTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Bot3ColorScheme, content = content)
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        MaterialTheme(colorScheme = Bot3ColorScheme, content = content)
+    }
 }

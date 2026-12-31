@@ -1,5 +1,8 @@
 package dev.bot3.player.ui.components
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.fillMaxSize
+import dev.bot3.player.data.xtream.ContentType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,7 +61,7 @@ fun NumberedRow(
             },
         shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
+            containerColor = Bot3Colors.NavyCard.copy(alpha = 0.65f),
             focusedContainerColor = Bot3Colors.NavyCardFocused,
             contentColor = Bot3Colors.TextPrimary,
             focusedContentColor = Color.White
@@ -114,10 +117,10 @@ fun CategoryRow(
         modifier = modifier.fillMaxWidth(),
         shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) Bot3Colors.Blue.copy(alpha = 0.35f) else Color.Transparent,
-            focusedContainerColor = Bot3Colors.NavyCardFocused,
-            contentColor = if (selected) Bot3Colors.Cyan else Bot3Colors.TextPrimary,
-            focusedContentColor = Color.White
+            containerColor = if (selected) Bot3Colors.Blue else Color.Transparent,
+            focusedContainerColor = Bot3Colors.Cyan,
+            contentColor = Bot3Colors.TextPrimary,
+            focusedContentColor = Bot3Colors.Navy
         )
     ) {
         Text(
@@ -143,8 +146,8 @@ fun PreviewPanel(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Bot3Colors.NavyCard)
-            .padding(20.dp),
+            .background(Brush.verticalGradient(listOf(Bot3Colors.NavyCardFocused, Bot3Colors.NavyCard)))
+            .padding(14.dp),
         verticalArrangement = Arrangement.Top
     ) {
         if (target == null) {
@@ -158,7 +161,7 @@ fun PreviewPanel(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Bot3Colors.Navy),
             contentAlignment = Alignment.Center
@@ -168,7 +171,7 @@ fun PreviewPanel(
                     model = target.imageUrl,
                     contentDescription = target.name,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().height(220.dp)
+                    modifier = Modifier.fillMaxSize()
                 )
             } else {
                 Text(
@@ -178,11 +181,17 @@ fun PreviewPanel(
                 )
             }
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(10.dp))
+        Text(when (target.type) {
+            ContentType.LIVE -> "●  مباشر"
+            ContentType.VOD -> "فيلم"
+            ContentType.SERIES -> "مسلسل"
+        }, color = Bot3Colors.Cyan, style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(4.dp))
         Text(
             text = target.name,
             style = MaterialTheme.typography.headlineSmall,
-            maxLines = 3,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
         if (resumePositionMs > 0) {
@@ -193,7 +202,7 @@ fun PreviewPanel(
                 color = Bot3Colors.Sky
             )
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Surface(
                 onClick = { onPlay(target) },
@@ -206,9 +215,9 @@ fun PreviewPanel(
                 )
             ) {
                 Text(
-                    text = if (resumePositionMs > 0) "▶  استكمال" else "▶  تشغيل",
+                    text = if (target.type == ContentType.SERIES) "الحلقات" else if (resumePositionMs > 0) "▶ استكمال" else "▶ تشغيل",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
                 )
             }
             Surface(
@@ -224,7 +233,7 @@ fun PreviewPanel(
                 Text(
                     text = if (isFavorite) "★ بالمفضلة" else "☆ مفضلة",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
                 )
             }
         }
