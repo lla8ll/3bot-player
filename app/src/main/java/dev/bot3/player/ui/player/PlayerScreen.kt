@@ -41,6 +41,8 @@ import dev.bot3.player.R
 import dev.bot3.player.data.library.PlaybackTarget
 import dev.bot3.player.data.xtream.ContentType
 import dev.bot3.player.data.xtream.XtreamUrls
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -112,10 +114,11 @@ fun PlayerScreen(
             .setUri(url)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(target.name).build())
             .build()
-        player.setMediaItem(mediaItem)
-        player.prepare()
-        if (resumeMs > 0 && target.type != ContentType.LIVE) {
-            player.seekTo(resumeMs)
+        // Room may complete on a database worker. All player calls belong to the main looper.
+        withContext(Dispatchers.Main) {
+            if (resumeMs > 0 && target.type != ContentType.LIVE) player.setMediaItem(mediaItem, resumeMs)
+            else player.setMediaItem(mediaItem)
+            player.prepare()
         }
         // Record the initial watch entry right away (history lists it even before progress ticks).
         container.libraryRepository.recordProgress(
@@ -129,13 +132,12 @@ fun PlayerScreen(
     LaunchedEffect(target.key) {
         while (isActive) {
             delay(5_000)
-            if (player.playbackState != Player.STATE_IDLE) {
-                val duration = if (player.duration > 0) player.duration else 0
-                container.libraryRepository.recordProgress(
-                    target,
-                    positionMs = player.currentPosition,
-                    durationMs = duration
-                )
+            val progress = withContext(Dispatchers.Main) {
+                if (player.playbackState != Player.STATE_READY) null
+                else player.currentPosition to player.duration.coerceAtLeast(0L)
+            }
+            if (progress != null) {
+                container.libraryRepository.recordProgress(target, progress.first, progress.second)
             }
         }
     }
@@ -151,8 +153,10 @@ fun PlayerScreen(
             // Final progress write before releasing (values captured synchronously).
             val finalPosition = player.currentPosition
             val finalDuration = if (player.duration > 0) player.duration else 0
-            kotlinx.coroutines.MainScope().launch {
-                container.libraryRepository.recordProgress(target, finalPosition, finalDuration)
+            if (finalPosition > 0 || player.playbackState == Player.STATE_READY) {
+                kotlinx.coroutines.MainScope().launch {
+                    container.libraryRepository.recordProgress(target, finalPosition, finalDuration)
+                }
             }
             player.removeListener(listener)
             player.release()

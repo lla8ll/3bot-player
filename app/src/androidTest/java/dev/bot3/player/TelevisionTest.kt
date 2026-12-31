@@ -142,5 +142,11 @@ class TelevisionTest {
         device.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
         waitText("بداية الرحلة")
         Assert.assertEquals(1, calls["get_series_info"]?.get())
+        device.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        waitText("الحلقات")
+        ui.onNodeWithText("تحديث").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        ui.waitUntil(15000) { calls["get_series"]?.get() == 2 }
+        waitText("ضوء الغروب")
+        Assert.assertEquals(2, calls["get_series_categories"]?.get())
     }
 }
