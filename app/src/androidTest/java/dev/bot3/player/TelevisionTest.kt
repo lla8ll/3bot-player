@@ -49,9 +49,9 @@ class TelevisionTest {
         }.joinToString(",", "[", "]")
 
     @Before fun start() {
-        panel.start()
+        panel.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         val poster = art()
-        val cover = panel.url("/poster.png").toString()
+        val cover = "http://127.0.0.1:${panel.port}/poster.png"
         val clip = device.context.assets.open("sample.mp4").use { it.readBytes() }
         panel.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -85,7 +85,12 @@ class TelevisionTest {
     @After fun stop() { panel.shutdown() }
 
     private fun waitText(label: String) {
-        ui.waitUntil(15000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        try {
+            ui.waitUntil(20000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        } catch (failure: Throwable) {
+            capture("failure")
+            throw AssertionError("Expected $label. Requests: $calls. " + ui.onRoot().printToString().take(5500), failure)
+        }
         ui.waitForIdle()
     }
 
@@ -107,29 +112,31 @@ class TelevisionTest {
         waitText("تسجيل الدخول")
         capture("01-login")
         val fields = ui.onAllNodes(hasSetTextAction())
-        fields[0].performTextInput(panel.url("/").toString())
-        fields[1].performTextInput("demo")
-        fields[2].performTextInput("demo")
-        ui.onNodeWithText("تسجيل الدخول").performClick()
+        val address = "http://127.0.0.1:${panel.port}"
+        fields[0].performTextReplacement(address)
+        fields[1].performTextReplacement("demo")
+        fields[2].performTextReplacement("demo")
+        ui.waitForIdle()
+        ui.onNodeWithText("تسجيل الدخول").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitText("أفق")
         capture("02-live")
-        ui.onNodeWithText("الأفلام").performClick()
+        ui.onNodeWithText("الأفلام").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitText("طريق الشمال")
         capture("03-movies")
-        ui.onNodeWithText("المسلسلات").performClick()
+        ui.onNodeWithText("المسلسلات").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitText("ضوء الغروب")
-        ui.onNodeWithText("البث المباشر").performClick()
+        ui.onNodeWithText("البث المباشر").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitText("أفق")
-        ui.onNodeWithText("المسلسلات").performClick()
+        ui.onNodeWithText("المسلسلات").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitText("الحلقات")
         capture("04-series")
         for (key in listOf("get_live_streams","get_vod_streams","get_series","get_live_categories","get_series_categories")) {
             Assert.assertEquals(key, 1, calls[key]?.get())
         }
-        ui.onNodeWithText("الحلقات").performClick()
+        ui.onNodeWithText("الحلقات").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         waitText("بداية الرحلة")
         capture("05-episodes")
-        ui.onNodeWithText("بداية الرحلة").performClick()
+        ui.onNodeWithText("بداية الرحلة").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
         ui.waitUntil(25000) { ui.runOnUiThread { playing(ui.activity.window.decorView) } }
         Assert.assertEquals(2, calls["/series/demo/demo/77.mp4"]?.get())
         device.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)

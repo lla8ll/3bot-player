@@ -11,8 +11,9 @@ adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 mkdir -p screens
 adb shell am instrument -w dev.bot3.player.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
 adb exec-out screencap -p > screens/end.png
-for name in 01-login 02-live 03-movies 04-series 05-episodes; do
+adb logcat -d -s AndroidRuntime:E TestRunner:E | tail -100
+for name in failure 01-login 02-live 03-movies 04-series 05-episodes; do
   adb exec-out run-as dev.bot3.player cat "files/screens/$name.png" > "screens/$name.png"
-  file "screens/$name.png"
+  file "screens/$name.png" || true
 done
 grep -q 'OK (1 test)' result.txt
