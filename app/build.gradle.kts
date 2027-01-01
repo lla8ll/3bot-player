@@ -48,6 +48,10 @@ android {
 }
 
 dependencies {
+    // GHSA-xxph-c9ww-hj94: select the patched Android variant, not the JRE variant.
+    implementation("com.google.guava:guava:33.7.2-android") {
+        version { strictly("33.7.2-android") }
+    }
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test:runner:1.6.2")
@@ -93,4 +97,25 @@ dependencies {
 
     // Images (channel logos / posters)
     implementation(libs.coil.compose)
+}
+
+// Verify the resolved graph, not merely the dependency declaration (security regression guard).
+val verifyReleaseGuava by tasks.registering {
+    group = "verification"
+    description = "Require the reviewed Guava Android version in release runtime dependencies."
+    doLast {
+        val selected = configurations.getByName("releaseRuntimeClasspath")
+            .incoming.resolutionResult.allComponents
+            .mapNotNull { it.moduleVersion }
+            .filter { it.group == "com.google.guava" && it.name == "guava" }
+            .map { it.version }
+            .toSet()
+        check(selected == setOf("33.7.2-android")) {
+            "Unexpected Guava release runtime selection: $selected"
+        }
+        logger.lifecycle("Release runtime Guava verified: $selected")
+    }
+}
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    dependsOn(verifyReleaseGuava)
 }
