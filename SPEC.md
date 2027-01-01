@@ -65,4 +65,4 @@
 - OkHttp 4.12 + kotlinx.serialization (مع مُسلسِلات مرنة لأن لوحات Xtream غير متّسقة الأنواع).
 - Room 2.6.1 للمفضلة والسجل، DataStore للحفظ المشفّر.
 - Gradle 8.7 + AGP 8.6.1 + Kotlin 2.0.20 — compileSdk 35 / targetSdk 34، minSdk 23.
-- applicationId: ‏`dev.bot3.player` — الإصدار الحالي 0.1.0 (تأسيس).
+- applicationId: ‏`dev.bot3.player` — الإصدار الرسمي الحالي 0.1.4 (versionCode 5)، معرّف الحزمة ثابت منذ التأسيس. [الإصدار](https://github.com/lla8ll/3bot-player/releases/tag/v0.1.4) و[دليل CI](https://github.com/lla8ll/3bot-player/actions/runs/53050446956). البناء عبر GitHub Actions فقط، وقبول هذا الإصدار على جهاز Xiaomi Box الفعلي لم يُوثّق بعد.
