@@ -43,10 +43,10 @@ jobs:
           "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
 
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle 8.13
         uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.13'
           # Avoid consuming previous runner build state until patched tooling is validated.
           cache-disabled: true
 
@@ -62,8 +62,17 @@ jobs:
       - name: Verify approved branding
         run: python3 tools/check-branding.py
 
+      - name: Compare resolved Maven dependency graph against OSV
+        run: python3 tools/audit-gradle-graph.py
       - name: Build APKs and run unit tests
-        run: gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease --stacktrace
+        run: gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest lintRelease assembleRelease --stacktrace
+      - name: Show full Lint report on failure
+        if: failure()
+        run: |
+          report=app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt
+          if [ -f "$report" ]; then
+            sed -n '1,240p' "$report"
+          fi
       - name: Verify tests and APK
         run: |
           python3 - <<'PY'
