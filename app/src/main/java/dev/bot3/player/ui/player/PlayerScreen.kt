@@ -25,6 +25,8 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -53,6 +55,9 @@ import java.util.concurrent.TimeUnit
  * library every few seconds so VOD / episodes can resume later; live streams
  * are recorded with no resume point.
  */
+// Media3 does not guarantee source compatibility for the decoder fallback,
+// custom data source and TV view APIs. Keep the opt-in confined to playback.
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     container: AppContainer,

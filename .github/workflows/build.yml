@@ -66,6 +66,13 @@ jobs:
         run: python3 tools/audit-gradle-graph.py
       - name: Build APKs and run unit tests
         run: gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest lintRelease assembleRelease --stacktrace
+      - name: Show full Lint report on failure
+        if: failure()
+        run: |
+          report=app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt
+          if [ -f "$report" ]; then
+            sed -n '1,240p' "$report"
+          fi
       - name: Verify tests and APK
         run: |
           python3 - <<'PY'
